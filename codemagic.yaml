@@ -1,0 +1,25 @@
+# Harmless builds used to check codemagic.py against the live Codemagic API.
+# No app code, no signing, no publishing.
+workflows:
+  smoke-ok:
+    name: Smoke test (passes)
+    instance_type: mac_mini_m2
+    max_build_duration: 5
+    scripts:
+      - name: Write a file
+        script: |
+          mkdir -p out
+          echo "hello from codemagic.py smoke test" > out/hello.txt
+    artifacts:
+      - out/*.txt
+  smoke-fail:
+    name: Smoke test (fails on purpose)
+    instance_type: mac_mini_m2
+    max_build_duration: 5
+    scripts:
+      - name: Print some lines
+        script: seq 1 20
+      - name: Fail on purpose
+        script: |
+          echo "error: this step fails on purpose"
+          exit 1
