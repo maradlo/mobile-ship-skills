@@ -1,0 +1,132 @@
+# codemagic.yaml template for a React Native app, bare or Expo (from mobile-ship-skills).
+# Save it as codemagic.yaml in the repository root and replace every CHANGE-ME.
+#
+# Workflows
+#   checks            lint, type-check and Jest on pull requests to main. Publishes nothing.
+#   android-internal  signed AAB -> Google Play internal track, as a draft.
+#   ios-testflight    signed IPA -> TestFlight for internal testers. No review submission.
+# The two release workflows have no triggers on purpose.
+#
+# Expo projects without committed android/ and ios/ folders: uncomment the
+# "Expo prebuild" steps. Bare projects: leave them commented.
+# Use the package manager your lockfile belongs to (npm ci / yarn install --frozen-lockfile /
+# pnpm install --frozen-lockfile).
+#
+# One-time setup that cannot live in this file: see the list at the top of flutter.yaml
+# (signing identities, App Store Connect API key, google_play variable group, first
+# manual upload). android/app/build.gradle must read the CM_KEYSTORE_* variables and
+# take versionCode/versionName from -P properties (references/signing-and-publishing.md).
+
+workflows:
+  checks:
+    name: Checks
+    instance_type: mac_mini_m2   # linux_x2 is cheaper for checks if billing is enabled
+    max_build_duration: 30
+    environment:
+      node: lts
+    cache:
+      cache_paths:
+        - $CM_BUILD_DIR/node_modules
+    triggering:
+      events:
+        - pull_request
+      branch_patterns:
+        - pattern: main
+          include: true
+          source: false
+      cancel_previous_builds: true
+    scripts:
+      - name: Install dependencies
+        script: npm ci
+      - name: Lint
+        script: npx eslint .
+      - name: Type-check
+        script: npx tsc --noEmit
+      - name: Test
+        script: npx jest --ci --reporters=default --reporters=jest-junit
+        test_report: junit.xml   # needs the jest-junit dev dependency
+    artifacts:
+      - junit.xml
+
+  android-internal:
+    name: Android - Google Play internal
+    instance_type: mac_mini_m2
+    max_build_duration: 60
+    environment:
+      android_signing:
+        - CHANGE-ME-keystore-reference
+      groups:
+        - google_play
+      vars:
+        PACKAGE_NAME: "com.example.changeme"
+      node: lts
+    scripts:
+      - name: Install dependencies
+        script: npm ci
+      # - name: Expo prebuild
+      #   script: npx expo prebuild --platform android
+      - name: Set Android SDK location
+        script: echo "sdk.dir=$ANDROID_SDK_ROOT" > "$CM_BUILD_DIR/android/local.properties"
+      - name: Test
+        script: npx jest --ci
+      - name: Build AAB
+        script: |
+          LATEST=$(google-play get-latest-build-number --package-name "$PACKAGE_NAME")
+          cd android
+          ./gradlew bundleRelease -PversionCode=$(( ${LATEST:-0} + 1 ))
+    artifacts:
+      - android/app/build/outputs/**/*.aab
+      - android/app/build/outputs/**/mapping.txt
+    publishing:
+      google_play:
+        credentials: $GOOGLE_PLAY_SERVICE_ACCOUNT_CREDENTIALS
+        track: internal
+        submit_as_draft: true
+
+  ios-testflight:
+    name: iOS - TestFlight
+    instance_type: mac_mini_m2
+    max_build_duration: 60
+    integrations:
+      app_store_connect: CHANGE-ME-api-key-name
+    environment:
+      ios_signing:
+        distribution_type: app_store
+        bundle_identifier: com.example.changeme
+      vars:
+        XCODE_WORKSPACE: "CHANGE-ME.xcworkspace"
+        XCODE_SCHEME: "CHANGE-ME"
+        APP_STORE_APPLE_ID: 1234567890   # CHANGE-ME
+      node: lts
+      xcode: latest
+      cocoapods: default
+    scripts:
+      - name: Install dependencies
+        script: npm ci
+      # - name: Expo prebuild
+      #   script: npx expo prebuild --platform ios
+      - name: Install pods
+        script: cd ios && pod install
+      - name: Set up code signing
+        script: xcode-project use-profiles
+      - name: Test
+        script: npx jest --ci
+      - name: Set build number
+        script: |
+          cd "$CM_BUILD_DIR/ios"
+          LATEST=$(app-store-connect get-latest-testflight-build-number "$APP_STORE_APPLE_ID")
+          agvtool new-version -all $(( ${LATEST:-0} + 1 ))
+      - name: Build IPA
+        script: |
+          xcode-project build-ipa \
+            --workspace "$CM_BUILD_DIR/ios/$XCODE_WORKSPACE" \
+            --scheme "$XCODE_SCHEME"
+    artifacts:
+      - build/ios/ipa/*.ipa
+      - /tmp/xcodebuild_logs/*.log
+      - $HOME/Library/Developer/Xcode/DerivedData/**/Build/**/*.dSYM
+    publishing:
+      app_store_connect:
+        auth: integration
+        submit_to_testflight: false   # true = submit to beta review for external testers
+        submit_to_app_store: false

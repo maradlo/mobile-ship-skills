@@ -1,0 +1,126 @@
+# codemagic.yaml template for an Ionic / Capacitor app (from mobile-ship-skills).
+# Save it as codemagic.yaml in the repository root and replace every CHANGE-ME.
+#
+# Workflows
+#   checks            lint + unit tests of the web code on pull requests to main. Publishes nothing.
+#   android-internal  signed AAB -> Google Play internal track, as a draft.
+#   ios-testflight    signed IPA -> TestFlight for internal testers. No review submission.
+#
+# Match node, java and xcode to your Capacitor major version; the Capacitor docs list
+# the required minimums for each release. `npm test` must run once and exit (no watch mode).
+#
+# iOS projects that still use CocoaPods: build with
+#   --workspace "ios/App/App.xcworkspace" instead of --project.
+#
+# One-time setup that cannot live in this file: see the list at the top of flutter.yaml.
+# android/app/build.gradle must read the CM_KEYSTORE_* variables when CI=true and take
+# versionCode from -PversionCode (references/signing-and-publishing.md).
+
+workflows:
+  checks:
+    name: Checks
+    instance_type: mac_mini_m2   # linux_x2 is cheaper for checks if billing is enabled
+    max_build_duration: 30
+    environment:
+      node: lts
+    cache:
+      cache_paths:
+        - $CM_BUILD_DIR/node_modules
+    triggering:
+      events:
+        - pull_request
+      branch_patterns:
+        - pattern: main
+          include: true
+          source: false
+      cancel_previous_builds: true
+    scripts:
+      - name: Install dependencies
+        script: npm ci
+      - name: Lint
+        script: npm run lint
+      - name: Unit tests
+        script: npm test
+      - name: Build web app
+        script: npm run build
+
+  android-internal:
+    name: Android - Google Play internal
+    instance_type: mac_mini_m2
+    max_build_duration: 60
+    environment:
+      android_signing:
+        - CHANGE-ME-keystore-reference
+      groups:
+        - google_play
+      vars:
+        PACKAGE_NAME: "com.example.changeme"
+      node: lts
+      java: 21                   # CHANGE-ME to what your Capacitor version compiles with
+    scripts:
+      - name: Install dependencies
+        script: npm ci
+      - name: Build web app
+        script: npm run build
+      - name: Sync native project
+        script: npx cap sync android
+      - name: Set Android SDK location
+        script: echo "sdk.dir=$ANDROID_SDK_ROOT" > "$CM_BUILD_DIR/android/local.properties"
+      - name: Build AAB
+        script: |
+          LATEST=$(google-play get-latest-build-number --package-name "$PACKAGE_NAME")
+          cd android
+          ./gradlew bundleRelease -PversionCode=$(( ${LATEST:-0} + 1 ))
+    artifacts:
+      - android/app/build/outputs/**/*.aab
+      - android/app/build/outputs/**/mapping.txt
+    publishing:
+      google_play:
+        credentials: $GOOGLE_PLAY_SERVICE_ACCOUNT_CREDENTIALS
+        track: internal
+        submit_as_draft: true
+
+  ios-testflight:
+    name: iOS - TestFlight
+    instance_type: mac_mini_m2
+    max_build_duration: 60
+    integrations:
+      app_store_connect: CHANGE-ME-api-key-name
+    environment:
+      ios_signing:
+        distribution_type: app_store
+        bundle_identifier: com.example.changeme
+      vars:
+        XCODE_PROJECT: "ios/App/App.xcodeproj"
+        XCODE_SCHEME: "App"
+        APP_STORE_APPLE_ID: 1234567890   # CHANGE-ME
+      node: lts
+      xcode: latest
+    scripts:
+      - name: Install dependencies
+        script: npm ci
+      - name: Build web app
+        script: npm run build
+      - name: Sync native project
+        script: npx cap sync ios
+      - name: Set up code signing
+        script: xcode-project use-profiles --project "$XCODE_PROJECT"
+      - name: Set build number
+        script: |
+          cd "$CM_BUILD_DIR/ios/App"
+          LATEST=$(app-store-connect get-latest-testflight-build-number "$APP_STORE_APPLE_ID")
+          agvtool new-version -all $(( ${LATEST:-0} + 1 ))
+      - name: Build IPA
+        script: |
+          xcode-project build-ipa \
+            --project "$XCODE_PROJECT" \
+            --scheme "$XCODE_SCHEME"
+    artifacts:
+      - build/ios/ipa/*.ipa
+      - /tmp/xcodebuild_logs/*.log
+      - $HOME/Library/Developer/Xcode/DerivedData/**/Build/**/*.dSYM
+    publishing:
+      app_store_connect:
+        auth: integration
+        submit_to_testflight: false   # true = submit to beta review for external testers
+        submit_to_app_store: false

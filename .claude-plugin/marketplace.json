@@ -1,0 +1,17 @@
+{
+  "name": "mobile-ship-skills",
+  "owner": {
+    "name": "maradlo",
+    "url": "https://github.com/maradlo"
+  },
+  "description": "Agent skills for testing, reviewing, building and releasing mobile apps.",
+  "plugins": [
+    {
+      "name": "mobile-ship",
+      "source": "./",
+      "description": "Test, review, build and release mobile apps: unit and E2E tests, exploratory QA on simulators, code review, and Codemagic builds with a release gate.",
+      "category": "development",
+      "tags": ["mobile", "testing", "code-review", "ci-cd", "codemagic"]
+    }
+  ]
+}

@@ -1,0 +1,6 @@
+# Shows a "Sponsor" button on the repository once a value is filled in.
+# Add your Buy Me a Coffee username after the colon, for example:
+#   buy_me_a_coffee: maradlo
+# Then enable "Sponsorships" under the repository's Settings > General > Features.
+
+buy_me_a_coffee:

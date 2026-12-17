@@ -1,0 +1,13 @@
+{
+  "name": "mobile-ship",
+  "version": "0.1.0",
+  "description": "Test, review, build and release mobile apps: unit and E2E tests, exploratory QA on simulators, code review, and Codemagic builds with a release gate. Flutter, React Native, native iOS and Android, Ionic, Capacitor, Cordova.",
+  "author": {
+    "name": "maradlo",
+    "url": "https://github.com/maradlo"
+  },
+  "homepage": "https://github.com/maradlo/mobile-ship-skills",
+  "repository": "https://github.com/maradlo/mobile-ship-skills",
+  "license": "MIT",
+  "keywords": ["mobile", "flutter", "react-native", "ios", "android", "ionic", "cordova", "testing", "e2e", "code-review", "codemagic", "ci-cd"]
+}

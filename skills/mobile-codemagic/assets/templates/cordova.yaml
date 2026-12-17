@@ -1,0 +1,133 @@
+# codemagic.yaml template for a Cordova app, with or without Ionic (from mobile-ship-skills).
+# Save it as codemagic.yaml in the repository root and replace every CHANGE-ME.
+#
+# Workflows
+#   checks            lint + unit tests of the web code on pull requests to main. Publishes nothing.
+#   android-internal  signed AAB -> Google Play internal track, as a draft.
+#   ios-testflight    signed IPA -> TestFlight for internal testers. No review submission.
+#
+# Plain Cordova (no Ionic CLI): replace "ionic cordova ..." with "cordova ...", drop
+# @ionic/cli from the install step and drop the --prod flag.
+# Version numbers come from config.xml (version, android-versionCode, ios-CFBundleVersion);
+# bump them in the repository before a release, the stores reject a repeated number.
+#
+# One-time setup that cannot live in this file: see the list at the top of flutter.yaml.
+
+workflows:
+  checks:
+    name: Checks
+    instance_type: mac_mini_m2   # linux_x2 is cheaper for checks if billing is enabled
+    max_build_duration: 30
+    environment:
+      node: lts
+    triggering:
+      events:
+        - pull_request
+      branch_patterns:
+        - pattern: main
+          include: true
+          source: false
+      cancel_previous_builds: true
+    scripts:
+      - name: Install dependencies
+        script: npm ci
+      - name: Lint
+        script: npm run lint
+      - name: Unit tests
+        script: npm test
+
+  android-internal:
+    name: Android - Google Play internal
+    instance_type: mac_mini_m2
+    max_build_duration: 60
+    environment:
+      android_signing:
+        - CHANGE-ME-keystore-reference
+      groups:
+        - google_play
+      node: lts
+      java: 17                   # CHANGE-ME to what your cordova-android version needs
+    scripts:
+      - name: Install dependencies and CLIs
+        script: |
+          npm ci
+          npm install -g cordova @ionic/cli
+      - name: Add Android platform
+        script: |
+          ionic cordova platform remove android --nosave
+          ionic cordova platform add android --confirm --no-interactive --noresources
+      - name: Build signed AAB
+        script: |
+          cat <<EOF > build.json
+          {
+            "android": {
+              "release": {
+                "keystore": "$CM_KEYSTORE_PATH",
+                "storePassword": "$CM_KEYSTORE_PASSWORD",
+                "alias": "$CM_KEY_ALIAS",
+                "password": "$CM_KEY_PASSWORD",
+                "packageType": "bundle"
+              }
+            }
+          }
+          EOF
+          ionic cordova build android --release --prod --no-interactive --buildConfig=build.json
+    artifacts:
+      - platforms/android/app/build/outputs/**/*.aab
+    publishing:
+      google_play:
+        credentials: $GOOGLE_PLAY_SERVICE_ACCOUNT_CREDENTIALS
+        track: internal
+        submit_as_draft: true
+
+  ios-testflight:
+    name: iOS - TestFlight
+    instance_type: mac_mini_m2
+    max_build_duration: 60
+    integrations:
+      app_store_connect: CHANGE-ME-api-key-name
+    environment:
+      ios_signing:
+        distribution_type: app_store
+        bundle_identifier: com.example.changeme
+      node: lts
+      xcode: latest
+    scripts:
+      - name: Install dependencies and CLIs
+        script: |
+          npm ci
+          npm install -g cordova @ionic/cli
+      - name: Add iOS platform
+        script: |
+          ionic cordova platform remove ios --nosave
+          ionic cordova platform add ios --confirm --no-interactive --noresources
+      - name: Set up code signing
+        script: xcode-project use-profiles
+      - name: Build signed IPA
+        script: |
+          package_type=$(defaults read ~/export_options.plist method)
+          identity=$(defaults read ~/export_options.plist signingCertificate)
+          team=$(defaults read ~/export_options.plist teamID)
+          profile=$(find "$HOME/Library/MobileDevice/Provisioning Profiles" -name "*.mobileprovision" | head -1)
+          profile_uuid=$(grep UUID -A1 -a "$profile" | grep -io "[-A-F0-9]\{36\}")
+          cat <<EOF > build.json
+          {
+            "ios": {
+              "release": {
+                "codeSignIdentity": "$identity",
+                "developmentTeam": "$team",
+                "packageType": "$package_type",
+                "provisioningProfile": "$profile_uuid"
+              }
+            }
+          }
+          EOF
+          ionic cordova build ios --release --device --prod --no-interactive --buildConfig=build.json
+    artifacts:
+      - platforms/ios/build/Release-iphoneos/*.ipa
+      - /tmp/xcodebuild_logs/*.log
+    publishing:
+      app_store_connect:
+        auth: integration
+        submit_to_testflight: false   # true = submit to beta review for external testers
+        submit_to_app_store: false

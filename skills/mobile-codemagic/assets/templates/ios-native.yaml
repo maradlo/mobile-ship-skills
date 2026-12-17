@@ -1,0 +1,88 @@
+# codemagic.yaml template for a native iOS app (from mobile-ship-skills).
+# Save it as codemagic.yaml in the repository root and replace every CHANGE-ME.
+#
+# Workflows
+#   checks          unit tests on a simulator for pull requests to main. Publishes nothing.
+#   ios-testflight  signed IPA -> TestFlight for internal testers. No review submission.
+#
+# Projects without CocoaPods: delete the "Install pods" steps and pass
+# --project "CHANGE-ME.xcodeproj" instead of --workspace.
+#
+# One-time setup that cannot live in this file
+#   1. Team settings > codemagic.yaml settings > Code signing identities:
+#      upload the distribution certificate and an App Store provisioning profile.
+#   2. Team integrations > Developer Portal: add an App Store Connect API key (App Manager role).
+#   3. Create the app record in App Store Connect.
+
+workflows:
+  checks:
+    name: Checks
+    instance_type: mac_mini_m2
+    max_build_duration: 30
+    environment:
+      vars:
+        XCODE_WORKSPACE: "CHANGE-ME.xcworkspace"
+        XCODE_SCHEME: "CHANGE-ME"
+      xcode: latest
+      cocoapods: default
+    triggering:
+      events:
+        - pull_request
+      branch_patterns:
+        - pattern: main
+          include: true
+          source: false
+      cancel_previous_builds: true
+    scripts:
+      - name: Install pods
+        script: pod install
+      - name: Unit tests
+        script: |
+          xcode-project run-tests \
+            --workspace "$XCODE_WORKSPACE" \
+            --scheme "$XCODE_SCHEME" \
+            --device "iPhone 16"   # CHANGE-ME to a simulator available on the chosen Xcode image
+        test_report: build/ios/test/*.xml
+    artifacts:
+      - build/ios/test/*.xml
+      - /tmp/xcodebuild_logs/*.log
+
+  ios-testflight:
+    name: iOS - TestFlight
+    instance_type: mac_mini_m2
+    max_build_duration: 60
+    integrations:
+      app_store_connect: CHANGE-ME-api-key-name
+    environment:
+      ios_signing:
+        distribution_type: app_store
+        bundle_identifier: com.example.changeme
+      vars:
+        XCODE_WORKSPACE: "CHANGE-ME.xcworkspace"
+        XCODE_SCHEME: "CHANGE-ME"
+        APP_STORE_APPLE_ID: 1234567890   # CHANGE-ME
+      xcode: latest
+      cocoapods: default
+    scripts:
+      - name: Install pods
+        script: pod install
+      - name: Set up code signing
+        script: xcode-project use-profiles
+      - name: Set build number
+        script: |
+          LATEST=$(app-store-connect get-latest-testflight-build-number "$APP_STORE_APPLE_ID")
+          agvtool new-version -all $(( ${LATEST:-0} + 1 ))
+      - name: Build IPA
+        script: |
+          xcode-project build-ipa \
+            --workspace "$CM_BUILD_DIR/$XCODE_WORKSPACE" \
+            --scheme "$XCODE_SCHEME"
+    artifacts:
+      - build/ios/ipa/*.ipa
+      - /tmp/xcodebuild_logs/*.log
+      - $HOME/Library/Developer/Xcode/DerivedData/**/Build/**/*.dSYM
+    publishing:
+      app_store_connect:
+        auth: integration
+        submit_to_testflight: false   # true = submit to beta review for external testers
+        submit_to_app_store: false

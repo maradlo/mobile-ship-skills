@@ -1,0 +1,128 @@
+# codemagic.yaml template for a Flutter app (from mobile-ship-skills).
+# Save it as codemagic.yaml in the repository root and replace every CHANGE-ME.
+#
+# Workflows
+#   checks            analyze + tests on pull requests to main. Publishes nothing.
+#   android-internal  signed AAB -> Google Play internal track, as a draft.
+#   ios-testflight    signed IPA -> TestFlight for internal testers. No review submission.
+# The two release workflows have no triggers on purpose: they run only when someone
+# starts them in the Codemagic UI or through the API.
+#
+# One-time setup that cannot live in this file
+#   1. Team settings > codemagic.yaml settings > Code signing identities:
+#      upload the Android keystore, the iOS distribution certificate and an App Store profile.
+#   2. Team integrations > Developer Portal: add an App Store Connect API key (App Manager role).
+#   3. Environment variables: group "google_play" with the secret
+#      GOOGLE_PLAY_SERVICE_ACCOUNT_CREDENTIALS (contents of the service account JSON).
+#   4. Create the app record in App Store Connect, and upload the very first Android
+#      build to Google Play by hand. Both stores require this before automation works.
+#   5. android/app/build.gradle must read CM_KEYSTORE_PATH, CM_KEYSTORE_PASSWORD,
+#      CM_KEY_ALIAS and CM_KEY_PASSWORD when CI=true (see references/signing-and-publishing.md).
+
+workflows:
+  checks:
+    name: Checks
+    instance_type: mac_mini_m2   # linux_x2 is cheaper for checks if billing is enabled
+    max_build_duration: 30
+    environment:
+      flutter: stable            # or a pinned version, or "fvm" to follow .fvmrc
+    cache:
+      cache_paths:
+        - $FLUTTER_ROOT/.pub-cache
+    triggering:
+      events:
+        - pull_request
+      branch_patterns:
+        - pattern: main
+          include: true
+          source: false          # pull requests that target main
+      cancel_previous_builds: true
+    scripts:
+      - name: Get packages
+        script: flutter pub get
+      - name: Analyze
+        script: flutter analyze
+      - name: Test
+        script: |
+          mkdir -p test-results
+          flutter test --machine > test-results/flutter.json
+        test_report: test-results/flutter.json
+    artifacts:
+      - test-results/flutter.json
+
+  android-internal:
+    name: Android - Google Play internal
+    instance_type: mac_mini_m2
+    max_build_duration: 60
+    environment:
+      android_signing:
+        - CHANGE-ME-keystore-reference
+      groups:
+        - google_play
+      vars:
+        PACKAGE_NAME: "com.example.changeme"
+      flutter: stable
+    scripts:
+      - name: Set up local.properties
+        script: echo "flutter.sdk=$HOME/programs/flutter" > "$CM_BUILD_DIR/android/local.properties"
+      - name: Get packages
+        script: flutter pub get
+      - name: Analyze
+        script: flutter analyze
+      - name: Test
+        script: flutter test
+      - name: Build AAB
+        script: |
+          LATEST=$(google-play get-latest-build-number --package-name "$PACKAGE_NAME")
+          flutter build appbundle --release --build-number=$(( ${LATEST:-0} + 1 ))
+    artifacts:
+      - build/**/outputs/**/*.aab
+      - build/**/outputs/**/mapping.txt
+    publishing:
+      google_play:
+        credentials: $GOOGLE_PLAY_SERVICE_ACCOUNT_CREDENTIALS
+        track: internal
+        submit_as_draft: true    # a person presses "release" in Play Console
+
+  ios-testflight:
+    name: iOS - TestFlight
+    instance_type: mac_mini_m2
+    max_build_duration: 60
+    integrations:
+      app_store_connect: CHANGE-ME-api-key-name
+    environment:
+      ios_signing:
+        distribution_type: app_store
+        bundle_identifier: com.example.changeme
+      vars:
+        APP_STORE_APPLE_ID: 1234567890   # CHANGE-ME: App Store Connect > App Information > Apple ID
+      flutter: stable
+      xcode: latest
+      cocoapods: default
+    scripts:
+      - name: Set up code signing
+        script: xcode-project use-profiles
+      - name: Get packages
+        script: flutter pub get
+      - name: Install pods
+        script: find . -name "Podfile" -execdir pod install \;
+      - name: Analyze
+        script: flutter analyze
+      - name: Test
+        script: flutter test
+      - name: Build IPA
+        script: |
+          LATEST=$(app-store-connect get-latest-testflight-build-number "$APP_STORE_APPLE_ID")
+          flutter build ipa --release \
+            --build-number=$(( ${LATEST:-0} + 1 )) \
+            --export-options-plist=/Users/builder/export_options.plist
+    artifacts:
+      - build/ios/ipa/*.ipa
+      - /tmp/xcodebuild_logs/*.log
+    publishing:
+      app_store_connect:
+        auth: integration
+        submit_to_testflight: false   # true = submit to beta review for external testers
+        # beta_groups:
+        #   - CHANGE-ME external group name
+        submit_to_app_store: false    # keep false here; use a separate workflow for store releases

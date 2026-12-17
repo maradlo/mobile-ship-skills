@@ -1,0 +1,79 @@
+# codemagic.yaml template for a native Android app (from mobile-ship-skills).
+# Save it as codemagic.yaml in the repository root and replace every CHANGE-ME.
+#
+# Workflows
+#   checks            lint + JVM unit tests on pull requests to main. Publishes nothing.
+#   android-internal  signed AAB -> Google Play internal track, as a draft.
+#
+# Instrumented tests need an emulator. Codemagic's macOS machines run on Apple silicon
+# and cannot run Android emulators, so use instance_type linux_x2 / linux_x4 for those,
+# or a device farm (Firebase Test Lab, emulator.wtf).
+#
+# One-time setup that cannot live in this file
+#   1. Team settings > codemagic.yaml settings > Code signing identities > Android keystores:
+#      upload the upload keystore and give it a reference name.
+#   2. Environment variables: group "google_play" with the secret
+#      GOOGLE_PLAY_SERVICE_ACCOUNT_CREDENTIALS (contents of the service account JSON).
+#   3. Upload the very first build to Google Play by hand.
+#   4. app/build.gradle(.kts) must read the CM_KEYSTORE_* variables when CI=true and take
+#      versionCode from the -PversionCode property (references/signing-and-publishing.md).
+
+workflows:
+  checks:
+    name: Checks
+    instance_type: mac_mini_m2   # linux_x2 is cheaper for checks if billing is enabled
+    max_build_duration: 30
+    environment:
+      java: 17                   # CHANGE-ME to the JDK your Gradle build needs
+    cache:
+      cache_paths:
+        - $HOME/.gradle/caches
+    triggering:
+      events:
+        - pull_request
+      branch_patterns:
+        - pattern: main
+          include: true
+          source: false
+      cancel_previous_builds: true
+    scripts:
+      - name: Set Android SDK location
+        script: echo "sdk.dir=$ANDROID_SDK_ROOT" > "$CM_BUILD_DIR/local.properties"
+      - name: Lint
+        script: ./gradlew lintDebug
+      - name: Unit tests
+        script: ./gradlew testDebugUnitTest
+        test_report: app/build/test-results/**/*.xml
+    artifacts:
+      - app/build/reports/lint-results-*.html
+      - app/build/test-results/**/*.xml
+
+  android-internal:
+    name: Android - Google Play internal
+    instance_type: mac_mini_m2
+    max_build_duration: 60
+    environment:
+      android_signing:
+        - CHANGE-ME-keystore-reference
+      groups:
+        - google_play
+      vars:
+        PACKAGE_NAME: "com.example.changeme"
+      java: 17
+    scripts:
+      - name: Set Android SDK location
+        script: echo "sdk.dir=$ANDROID_SDK_ROOT" > "$CM_BUILD_DIR/local.properties"
+      - name: Unit tests
+        script: ./gradlew testReleaseUnitTest
+      - name: Build AAB
+        script: |
+          LATEST=$(google-play get-latest-build-number --package-name "$PACKAGE_NAME")
+          ./gradlew bundleRelease -PversionCode=$(( ${LATEST:-0} + 1 ))
+    artifacts:
+      - app/build/outputs/**/*.aab
+      - app/build/outputs/**/mapping.txt
+    publishing:
+      google_play:
+        credentials: $GOOGLE_PLAY_SERVICE_ACCOUNT_CREDENTIALS
+        track: internal
+        submit_as_draft: true
