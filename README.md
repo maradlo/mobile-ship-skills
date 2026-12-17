@@ -150,11 +150,9 @@ The "Ground rules" section is intentionally identical in every skill, and `refer
 
 ## Support
 
-If this pack saves you time, a star helps other people find it.
+If this pack saves you time, a star helps other people find it, and a coffee helps keep it up to date.
 
-<!-- Buy Me a Coffee: replace YOUR_USERNAME, then remove the comment markers.
-[![Buy Me a Coffee](https://img.shields.io/badge/Buy%20me%20a%20coffee-support-yellow)](https://buymeacoffee.com/YOUR_USERNAME)
--->
+[![Buy Me a Coffee](https://img.shields.io/badge/Buy%20me%20a%20coffee-support-yellow)](https://buymeacoffee.com/maradlo)
 
 ## License
 
