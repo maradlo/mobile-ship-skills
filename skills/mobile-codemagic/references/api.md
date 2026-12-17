@@ -7,6 +7,7 @@
 - Base URL: `https://codemagic.io`
 - Authentication: header `x-auth-token: <token>`. The token is personal (Account settings > API token) and can do whatever that user's role in the team allows. Revoking it in the same place creates a new one.
 - Rate limit: 5,000 requests per hour. A `429` response carries a `ratelimit-reset` header with the number of seconds to wait.
+- An id that does not exist is documented as `404`, but the live API answers `200` with an HTML page (seen in December 2026). Check that the response is JSON before treating a call as successful; the script does, and reports "not found".
 - Single objects come back as `{"data": {...}}`. Lists come back as `{"data": [...], "page_size", "current_page", "total_pages"}` and accept `page` (from 1) and `page_size` (1-100, default 30). Team build lists use a cursor instead (`data`, `page_size`, `cursor`).
 
 Pass the token from the environment and keep it out of command history and logs:

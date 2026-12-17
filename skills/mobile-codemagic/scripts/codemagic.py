@@ -183,6 +183,11 @@ def call(method, path, body=None, query=None):
         raise ApiError(0, "could not reach %s: %s" % (api_url(), err.reason))
     except OSError as err:
         raise ApiError(0, "network error talking to %s: %s" % (api_url(), err))
+    if "text/html" in ctype:
+        # Seen on the live API: an unknown id is answered with 200 and the web app's
+        # HTML page instead of the documented 404. Taken as success, `cancel` would
+        # report a build as canceled that was never found.
+        raise ApiError(404, _explain(404, None) + " (Codemagic answered with its web page instead of API data.)")
     text = raw.decode("utf-8", "replace")
     if "json" in ctype or text[:1] in ("{", "["):
         try:
@@ -969,7 +974,7 @@ def cmd_logs(args):
             continue
         log = unwrap(payload)
         if not isinstance(log, dict):
-            log = {"state": "available", "text": str(log)}
+            log = {"state": "unknown: unexpected response"}
         state = log.get("state")
         if state != "available":
             say("no log for step %r: %s" % (action.get("name"), LOG_STATES.get(state, "state %s" % state)))

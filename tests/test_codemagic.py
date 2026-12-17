@@ -124,6 +124,10 @@ class Stub(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(payload)
 
+    def _web_page(self):
+        """What the live API sends for an unknown id, in place of the documented 404."""
+        self._send(200, "<!doctype html><title>Codemagic</title>", ctype="text/html")
+
     def _auth(self):
         Stub.seen_tokens.append(self.headers.get("x-auth-token"))
         if self.headers.get("x-auth-token") != TOKEN:
@@ -138,7 +142,9 @@ class Stub(BaseHTTPRequestHandler):
             return
         if not self._auth():
             return
-        if path == "/api/v3/user/apps":
+        if "/unknown" in path:
+            self._web_page()
+        elif path == "/api/v3/user/apps":
             page = 2 if "page=2" in query else 1
             data = [{"id": "app%d" % page, "name": "App %d" % page, "archived": False, "icon_url": None, "last_build_id": None}]
             self._send(200, {"data": data, "page_size": 100, "current_page": page, "total_pages": 2})
@@ -167,7 +173,10 @@ class Stub(BaseHTTPRequestHandler):
             count = Stub.status_calls.get(build_id, 0)
             Stub.status_calls[build_id] = count + 1
             if build_id == "bmissing" or (build_id == "bnew" and count < 2):
-                self._send(404, {"detail": "not found"})
+                if build_id == "bnew":
+                    self._web_page()
+                else:
+                    self._send(404, {"detail": "not found"})
                 return
             if build_id == "bnew":
                 count -= 2
@@ -199,7 +208,9 @@ class Stub(BaseHTTPRequestHandler):
             return
         length = int(self.headers.get("Content-Length") or 0)
         raw = self.rfile.read(length) if length else b""
-        if self.path == "/api/v3/apps/nomoney/builds":
+        if "/unknown" in self.path:
+            self._web_page()
+        elif self.path == "/api/v3/apps/nomoney/builds":
             self._send(402, {"detail": "no build time"})
         elif self.path == "/api/v3/apps/app1/builds":
             Stub.posts.append(json.loads(raw))
@@ -396,6 +407,20 @@ class ApiTests(Base):
         code, text = self.run_cli("cancel", "done")
         self.assertEqual(code, 0)
         self.assertIn("already finished", text)
+
+    def test_web_page_instead_of_data_means_not_found(self):
+        commands = (
+            ("status", "unknown"), ("steps", "unknown"), ("logs", "unknown"), ("artifacts", "unknown"), ("cancel", "unknown"),
+            ("apps", "--team", "unknown"),
+            ("start", "--app-id", "unknown", "--workflow", "pr-check", "--branch", "main", "--yaml", self.yaml),
+        )
+        for command in commands:
+            with self.subTest(command=command[0]):
+                code, text = self.run_cli(*command)
+                self.assertEqual(code, 2, text)
+                self.assertIn("not found (404)", text)
+                self.assertNotIn("canceled build", text)
+                self.assertNotIn("doctype", text)
 
     def test_redirect_to_another_host_is_not_followed(self):
         code, text = self.run_cli("status", "redir")
